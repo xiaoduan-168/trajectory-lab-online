@@ -99,6 +99,11 @@ window.addEventListener('error', function (e) {
       <div class="cap">场景示例</div>
     </div>
     </div>
+    <div style="margin-top:20px;font-size:14px;color:#444;">
+      请输入实验员分配给您的编号：
+      <input type="text" id="pidOnStart" placeholder="如 P01" maxlength="10"
+        style="border:1px solid #ccd5e0;border-radius:6px;padding:6px 12px;font-size:14px;width:110px">
+    </div>
     <button id="startBtn">我已阅读并同意，开始实验</button>
   </div>
   <!-- 每题目标提示 -->
@@ -213,6 +218,8 @@ if (EXPERIMENT && location.hash && location.hash.length > 1) {
   const idFromHash = location.hash.slice(1);
   if (/^[A-Za-z0-9_-]+$/.test(idFromHash)) {
     pidInput.value = idFromHash;
+    const ps = document.getElementById('pidOnStart');
+    if (ps) ps.value = idFromHash;   // 知情同意页输入框预填
   }
 }
 // 实验模式：隐藏英文说明、Export、跳关等，只留 ID 输入
@@ -591,6 +598,13 @@ function nextLevel() {
 
 // 开始画面
 document.getElementById('startBtn').addEventListener('click', () => {
+  const pidOnStart = document.getElementById('pidOnStart');
+  const v = (pidOnStart.value || '').trim();
+  if (!v) {
+    pidOnStart.style.borderColor = '#c0392b';
+    return;   // 编号必填
+  }
+  pidInput.value = v;   // 同步到会话输入框（数据记录用）
   document.getElementById('startScreen').style.display = 'none';
 });
 
