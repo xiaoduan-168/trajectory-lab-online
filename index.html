@@ -161,6 +161,7 @@ window.addEventListener('error', function (e) {
       <span id="pidTag" style="color:#2a78d6"></span>
       <span id="level">Level 1</span> &nbsp;&middot;&nbsp;
       <span id="attemptLabel">Attempt</span> <b id="attempt">1</b> / 5 &nbsp;&middot;&nbsp; <span id="status">ready</span>
+      <span id="spaceHint" style="display:none;color:#2a78d6;font-weight:600;margin-left:10px">按【空格键】继续</span>
     </div>
   </div>
   </div>
@@ -738,6 +739,7 @@ function resetBall() {
   attemptStart = performance.now();   // RT 起点：布局就绪
   phase = 'ready';
   setStatus('ready');
+  updateSpaceHint();
   launchBtn.disabled = false;
 }
 
@@ -873,6 +875,7 @@ Events.on(engine, 'afterUpdate', () => {
       task.targetX, task.targetY, task.targetR);
     if (d <= task.targetR || hitSeg) {
       phase = 'success'; setStatus('SUCCESS ✓');
+      updateSpaceHint();
       successTime = performance.now();      // 命中闪光动画起点
       if (pendingAttempt) { pendingAttempt.result = 'success';
         pendingAttempt.firstTouchX = firstTouchX !== null ?
@@ -1356,6 +1359,15 @@ draw();
 // 中途保存：每关结束悄悄上传当前会话（线上版防被试中途退出丢数据）
 // 节流：每 5 次尝试传一次（KV 免费额度写入 1000 次/天；force=true 时立即传，用于结束页）
 // 本地镜像：每次尝试同步存 localStorage（免费不限量），中途退出/刷新零丢失，续传优先读它
+// 空格提示：仅在练习阶段（第 1-10 关）发射结果出来后显示，提醒被试按空格继续/重试
+function updateSpaceHint() {
+  const el = document.getElementById('spaceHint');
+  if (!el) return;
+  const show = EXPERIMENT && levelNo <= 10 &&
+    (phase === 'success' || phase === 'miss');
+  el.style.display = show ? '' : 'none';
+}
+
 function midUpload(force) {
   if (!EXPERIMENT) return;
   try {
@@ -1388,6 +1400,7 @@ function finishAttemptRecord(result) {
     pendingAttempt = null;
     sessTick();
     midUpload();
+    updateSpaceHint();
   }
 }
 
