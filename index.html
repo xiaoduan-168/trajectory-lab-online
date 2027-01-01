@@ -94,6 +94,7 @@ window.addEventListener('error', function (e) {
       ② 或直接<b>拖拽小球</b>（弹弓式：往反方向拉，拉得越远力度越大，松手发射）；
       ③ 每次发射后按 <b>R</b> 重新尝试。</p>
       <p style="color:#888">小提示：弹簧墙弹得最远，木头墙最"软"；第一发可以当试射，观察真实轨迹再调整。</p>
+      <p style="color:#c0392b">⚠ 实验过程中请勿刷新页面：刷新会丢失全部进度并从头开始。</p>
     </div>
     <div>
       <img src="intro_figure.png" alt="场景示例">
@@ -380,7 +381,7 @@ Events.on(engine, 'afterUpdate', () => {
 // 浏览器内动态生成实验序列（每被试题目不同）：
 // 练习 10 题（10 个不同模板各 1 题）+ 正式 90 题（每模板随机 2 原题 + 4 衍生，混排）
 let dynSeq = null;
-// 种子随机（同一 ID 同一序列：刷新不丢进度，不同 ID 不同题）
+// 种子随机（固定题库路径已不用 ID 做种子；回退路径用）
 function hashSeed(str) {
   let h = 0;
   for (let i = 0; i < str.length; i++) { h = (h * 31 + str.charCodeAt(i)) >>> 0; }
