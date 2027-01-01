@@ -1028,7 +1028,8 @@ document.addEventListener('keydown', (e) => {
       nextLevel();                        // 载入第 11 关（正式第 1 关）
       return;
     }
-    if (phase === 'flying') return;
+    if (phase === 'flying') return;     // 飞行中：忽略
+    if (phase === 'ready') return;      // 尚未发射：忽略（防误触空格浪费次数）
     if (phase === 'success') {
       // 成功后空格直接进下一关（不重试成功关）
       attempt = 1;
