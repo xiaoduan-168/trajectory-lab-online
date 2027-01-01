@@ -14,6 +14,7 @@ window.addEventListener('error', function (e) {
 });
 </script>
 <script src="bank.js"></script>
+<script src="experiment_bank.js"></script>
 <style>
   body { font-family: -apple-system, "PingFang SC", sans-serif;
          background: linear-gradient(160deg, #eef2f7, #dfe6ee); margin: 0;
@@ -468,8 +469,24 @@ function derivTargetFromBank(t, off) {
 }
 function expTasks() {
   if (dynSeq) return dynSeq;
+  if (EXPERIMENT && window.EXPERIMENT_BANK && window.EXPERIMENT_BANK.tasks && window.EXPERIMENT_BANK.tasks.length > 0) {
+    // 学长设计：固定 100 题（前 10 练习 + 后 90 正式），每人只改顺序
+    // 练习块与正式块各自洗牌（保持前 10 题=练习）；种子=会话种子（记入 session.seed 可复现）
+    const tasks = window.EXPERIMENT_BANK.tasks.slice();
+    const rnd = makeRng(session.seed);
+    const shuffle = (lo, hi) => {
+      for (let i = hi - 1; i > lo; i--) {
+        const j = lo + Math.floor(rnd() * (i - lo + 1));
+        [tasks[i], tasks[j]] = [tasks[j], tasks[i]];
+      }
+    };
+    shuffle(0, 10);               // 练习 10 题内部洗牌
+    shuffle(10, tasks.length);    // 正式 90 题内部洗牌
+    dynSeq = tasks;
+    return dynSeq;
+  }
   if (EXPERIMENT && window.BANK && window.BANK.tasks && window.BANK.tasks.length > 0) {
-    // 用被试 ID 做种子：同一 ID 同一套题（刷新不丢），不同 ID 不同题
+    // 回退：按被试 ID 种子从 270 题库抽题（同一 ID 同一套题，刷新不丢）
     const pid = (pidInput && pidInput.value) || 'default';
     const rnd = makeRng(hashSeed(pid));
     dynSeq = generateExpBank(rnd);
