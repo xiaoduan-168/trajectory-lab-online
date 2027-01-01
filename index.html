@@ -692,14 +692,23 @@ document.getElementById('startBtn').addEventListener('click', async () => {
     if (saved && saved.attempts.length > 0) {
       Object.assign(session, saved);
       const lastLv = saved.attempts[saved.attempts.length - 1].level || 0;
-      if (lastLv >= 100) { showEndScreen(); return; }   // 已全部完成
-      levelNo = lastLv - 1;             // 从上次的关卡重开（该关从头打）
+      const onLevel = saved.attempts.filter(a => a.level === lastLv);
+      const passed = onLevel.some(a => a.result === 'success');
+      const exhausted = onLevel.length >= 5;
+      if (passed || exhausted) {
+        levelNo = lastLv;               // 该关已通过/次数用尽 → 从下一关继续
+        attempt = 1;
+      } else {
+        levelNo = lastLv - 1;           // 该关未完成 → 重开，恢复剩余尝试次数
+        attempt = Math.min(5, onLevel.length + 1);
+      }
       formalIntroDone = lastLv > 10;    // 已在正式段 → 不再弹过渡页
       resumed = true;
     }
   } catch (e) {}
   if (resumed) {
     nextLevel();
+    attemptEl.textContent = attempt;   // 恢复的尝试计数显示
   } else {
     // 全新会话：练习前过渡页，按空格后载入第 1 关
     document.getElementById('practiceIntroScreen').style.display = 'flex';
