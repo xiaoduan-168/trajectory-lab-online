@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trajectory Lab — prototype v0.1</title>
+<script src="matter.min.js"></script>
+<script src="generator.js"></script>
+<script>
+window.addEventListener('error', function (e) {
+  var div = document.createElement('div');
+  div.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#c0392b;color:#fff;padding:10px 14px;font:13px monospace;z-index:9999;white-space:pre-wrap;pointer-events:none';
+  div.textContent = 'JS ERROR: ' + e.message + ' at ' + (e.filename || '').split('/').pop() + ' line ' + e.lineno;
+  document.body.appendChild(div);
+});
+</script>
+<script src="bank.js"></script>
+<script src="experiment_bank.js"></script>
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif;
+         background: linear-gradient(160deg, #eef2f7, #dfe6ee); margin: 0;
+         display: flex; justify-content: center; padding-top: 20px; min-height: 100vh; }
+  .wrap { width: 920px; }
+  h1 { font-size: 19px; color: #2c3e50; margin: 0 0 4px 0; letter-spacing: .3px; }
+  .sub { font-size: 12px; color: #8a94a0; margin-bottom: 10px; }
+  canvas { border-radius: 10px; box-shadow: 0 4px 16px rgba(40,60,90,.16); background: #fff; display: block; }
+  .panel { background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(40,60,90,.08);
+           padding: 12px 18px; margin-top: 10px; }
+  .controls { display: flex; gap: 24px; align-items: center; }
+  .slider-group { flex: 1; }
+  .slider-group label { font-size: 13px; color: #444; display: block; }
+  .slider-group output { font-weight: 700; color: #2a78d6; }
+  input[type=range] { width: 100%; accent-color: #2a78d6; }
+  button { background: #2a78d6; color: #fff; border: none; border-radius: 7px;
+           font-size: 15px; padding: 10px 28px; cursor: pointer;
+           box-shadow: 0 2px 6px rgba(42,120,214,.35); transition: transform .06s; }
+  button:active { transform: scale(.97); }
+  button:disabled { background: #b9c4d0; box-shadow: none; cursor: default; }
+  .hud { font-size: 13px; color: #555; margin-left: auto; text-align: right; }
+  .hud b { color: #c0392b; }
+  #status { font-weight: 600; }
+  /* 开始画面 */
+  #startScreen { position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(160deg, #f2f7fd, #e8eef6);
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; z-index: 100; }
+  #startScreen h2 { color: #2a78d6; font-size: 28px; margin: 0 0 4px; letter-spacing: 1px; }
+  #startScreen .story { color: #556; font-size: 15px; margin-bottom: 20px;
+    max-width: 640px; line-height: 1.8; text-indent: 2em; text-align: justify;
+    padding: 0 32px; }
+  #startScreen .howto { text-align: left; background: #fff; border-radius: 10px;
+    padding: 14px 20px; box-shadow: 0 1px 6px rgba(0,0,0,.07); width: 560px; }
+  #startScreen .guide-row { display: flex; gap: 18px; align-items: center; margin-top: 4px; }
+  #startScreen .guide-row img { width: 300px; border-radius: 10px;
+    box-shadow: 0 1px 6px rgba(0,0,0,.12); }
+  #startScreen .guide-row .cap { font-size: 11px; color: #888; text-align: center; margin-top: 4px; }
+  #startScreen .howto h3 { margin: 0 0 8px; color: #444; font-size: 15px; }
+  #startScreen .howto p { margin: 6px 0; font-size: 13px; color: #555; line-height: 1.6; }
+  #startScreen .howto b { color: #2a78d6; }
+  #startScreen button { margin-top: 22px; font-size: 16px; padding: 12px 52px; }
+  /* 关卡目标浮层 */
+  #goalToast { position: absolute; top: 220px; left: 50%; transform: translateX(-50%);
+    background: rgba(42,120,214,.93); color: #fff; padding: 10px 28px;
+    border-radius: 22px; font-size: 16px; z-index: 90; opacity: 0;
+    transition: opacity .3s; pointer-events: none; box-shadow: 0 4px 14px rgba(42,120,214,.4); }
+  .wrap { position: relative; }
+  .session-row { display: flex; gap: 16px; align-items: center; }
+  #pid { border: 1px solid #ccd5e0; border-radius: 6px; padding: 5px 10px; font-size: 13px; }
+</style>
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Trajectory Lab <span style="font-weight:400;color:#999">v0.3</span></h1>
+  <div class="sub" id="subLine">Pick speed and angle so the ball bounces off the wall and passes through the red ring. After each launch, press <b>R</b> for the next attempt.</div>
+  <canvas id="world" width="900" height="560"></canvas>
+
+  <!-- 开始画面：指导语（任务介绍） -->
+  <div id="startScreen">
+    <h2>Trajectory Lab</h2>
+    <div class="story">欢迎！你将扮演一名<b>弹道工程师</b>：调整发射参数，让小球穿过能量环。
+      本实验收集你的操作数据（发射参数、反应时间），仅用于研究人类物理推理。数据匿名保存。
+      <b>点击下方按钮表示你已阅读并同意参与。</b></div>
+    <div class="guide-row">
+    <div class="howto">
+      <h3>任务场景</h3>
+      <p>红色小球从左上角发射，受重力下落，撞到<b>墙</b>或<b>障碍物</b>会反弹。
+      <b>障碍物有三种材质</b>：<b>木头</b>（棕，弹性小）、<b>橡胶</b>（深灰，弹性中）、
+      <b>弹簧</b>（蓝，弹性大）。</p>
+      <h3>你的目标</h3>
+      <p>调整<b>发射速度 v₀</b>和<b>发射角度 θ</b>，让球<b>穿过红色能量环</b>。
+      每关最多 <b>5 次</b>尝试，穿过即可成功进下一关，次数用尽也会自动进下一关。</p>
+      <h3>操作</h3>
+      <p>① 拖动两条滑杆设定 (v₀, θ)，点 <b>Launch</b> 发射；
+      ② 或直接<b>拖拽小球</b>（弹弓式：往反方向拉，拉得越远力度越大，松手发射）；
+      ③ 每次发射后按 <b>R</b> 重新尝试。</p>
+      <p style="color:#888">小提示：弹簧墙弹得最远，木头墙最"软"；第一发可以当试射，观察真实轨迹再调整。</p>
+    </div>
+    <div>
+      <img src="intro_figure.png" alt="场景示例">
+      <div class="cap">场景示例</div>
+    </div>
+    </div>
+    <button id="startBtn">我已阅读并同意，开始实验</button>
+  </div>
+  <!-- 每题目标提示 -->
+  <div id="goalToast">让球穿过红环</div>
+  <!-- 实验结束页 -->
+  <div id="endScreen" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0;
+    background:linear-gradient(160deg,#f2f7fd,#e8eef6); z-index:200;
+    flex-direction:column; align-items:center; justify-content:center;">
+    <h2 style="color:#2a78d6;font-size:28px;margin:0 0 6px;">实验结束</h2>
+    <div style="color:#556;font-size:16px;margin-bottom:20px;"><span class="end-note">感谢您的参与！数据正在上传…</span></div>
+    <div style="background:#fff;border-radius:10px;padding:20px 40px;box-shadow:0 2px 8px rgba(0,0,0,.08);text-align:center;">
+      <div style="font-size:15px;color:#444;margin-bottom:8px;">成功通关 <b id="endPassed" style="color:#27ae60;font-size:22px;">0</b> /
+        <span id="endTotal">0</span> 关</div>
+      <div style="font-size:15px;color:#444;margin-bottom:8px;">总尝试次数 <b id="endAttempts">0</b></div>
+      <div style="font-size:15px;color:#444;">成功率 <b id="endRate" style="color:#2a78d6;font-size:22px;">0%</b></div>
+    </div>
+    <button id="endContinue" style="margin-top:20px;background:#8a7a5c;color:#fff;border:none;
+      border-radius:7px;font-size:14px;padding:10px 30px;cursor:pointer;">继续游戏</button>
+  </div>
+  <div class="panel">
+  <div class="controls">
+    <div class="slider-group">
+      <label>Speed v&#8320; = <output id="v0out">18</output></label>
+      <input type="range" id="v0" min="5" max="40" value="18" step="0.1">
+      <div style="font-size:10px;color:#aaa;display:flex;justify-content:space-between">
+        <span>5 弱</span><span>40 强</span></div>
+    </div>
+    <div class="slider-group">
+      <label>Angle &#952; = <output id="thout">55</output>&deg;</label>
+      <input type="range" id="theta" min="0" max="360" value="55" step="0.5">
+      <div style="font-size:10px;color:#aaa;display:flex;justify-content:space-between">
+        <span>0&deg; 右</span><span>360&deg; 全向</span></div>
+    </div>
+    <button id="launch">Launch</button>
+    <div class="hud">
+      <span id="level">Level 1</span> &nbsp;&middot;&nbsp;
+      <span id="attemptLabel">Attempt</span> <b id="attempt">1</b> / 5 &nbsp;&middot;&nbsp; <span id="status">ready</span>
+    </div>
+  </div>
+  </div>
+  <div class="panel">
+  <div class="session-row">
+    <label style="font-size:13px;color:#444">Participant ID:
+      <input type="text" id="pid" placeholder="P01" size="6"
+             style="border:1px solid #ccc;border-radius:4px;padding:4px 8px">
+    </label>
+    <label id="gotoLabel" style="font-size:13px;color:#444">跳到关卡:
+      <input type="number" id="gotoLevel" placeholder="1" min="1" size="4"
+             style="border:1px solid #ccc;border-radius:4px;padding:4px 8px;width:60px">
+      <button id="gotoBtn" style="background:#8a7a5c;padding:6px 14px;font-size:13px">Go</button>
+    </label>
+    <button id="exportBtn" style="background:#5c6b7a">Export session</button>
+    <span id="sessInfo" style="font-size:12px;color:#888"></span>
+  </div>
+  </div>
+</div>
+
+<script>
+const { Engine, World, Bodies, Body, Events, Runner, Composite } = Matter;
+// 实验模式：?mode=exp（正式采集版：知情同意、随机顺序、简化 HUD、练习 10 题、无测试功能）
+const EXPERIMENT = true;   // 本文件专用于实验模式（被试版），硬编码开启
+// 正式题量（练习 10 题之外）
+const EXPERIMENT_N = 90;   // 正式题量（练习 10 题之外）
+
+// ---------- 场景常量 ----------
+const W = 900, H = 560;
+const LAUNCH = { x: 110, y: 130 };        // 发射点（高处）
+const GROUND_Y = 520;
+const BALL_R = 9;
+
+// 关卡由生成器产出（两层约束：可解性 + 陷阱深度分档）
+const BAND_ORDER = ['shallow', 'mid', 'deep'];
+let levelNo = 0;
+let task = null;
+
+// ---------- 引擎 ----------
+const engine = Engine.create({ enableSleeping: false });
+// Matter 有效重力 = gravity.y × gravity.scale × deltaTime²（deltaTime=16.667）
+// 校准 scale = 1/277.9，使有效重力精确 = 1 px/step²，与 generator.js 解析一致
+engine.gravity.y = 1;
+engine.gravity.scale = 0.003598;
+const world = engine.world;
+const ground = Bodies.rectangle(W / 2, GROUND_Y + 40, W * 2, 80, {
+  isStatic: true, isSensor: true, friction: 0.8 });   // sensor：地面弹跳手动处理（无滚动）
+let wall = null;
+let obstacles = [];          // Matter 障碍圆（sensor）
+World.add(world, [ground]);
+
+// ---------- 会话记录（GAMESTORE 式采集） ----------
+// 随机种子：同种子同题库（师兄审查可复现）
+const SESSION_SEED = (Date.now() % 1000000);
+Gen.seed(SESSION_SEED);
+const session = {
+  participantId: null,
+  startedAt: new Date().toISOString(),
+  seed: SESSION_SEED,
+  paramMatrix: {
+    rows: [
+      { id: '#1', name: 'wallAngle', desc: 'wall tilt angle', range: Gen.RANGES.wallAngle, unit: 'deg' },
+      { id: '#3', name: 'wallE', desc: 'wall restitution', range: [0.55, 0.98], unit: '' },
+      { id: '#6', name: 'targetR', desc: 'target radius', range: Gen.RANGES.targetR, unit: 'px' },
+      { id: '#7', name: 'targetPos', desc: 'target position', range: [Gen.RANGES.targetX, Gen.RANGES.targetY], unit: 'px' },
+      { id: '#8', name: 'trapDepth', desc: 'derived: intuitive-vs-true landing gap / r', range: [0, Infinity], unit: 'bands' },
+    ],
+  },
+  attempts: [],        // 每次发射一条
+};
+// 会话 UI 与导出
+const pidInput = document.getElementById('pid');
+// 实验模式：隐藏英文说明、Export、跳关等，只留 ID 输入
+if (EXPERIMENT) {
+  document.getElementById('subLine').style.display = 'none';
+  document.getElementById('exportBtn').style.display = 'none';
+  document.getElementById('sessInfo').style.display = 'none';
+  document.getElementById('gotoLabel').style.display = 'none';
+  document.getElementById('gotoLevel').style.display = 'none';
+  document.getElementById('gotoBtn').style.display = 'none';
+  document.getElementById('attemptLabel').textContent = '第';
+}
+const exportBtn = document.getElementById('exportBtn');
+const sessInfo = document.getElementById('sessInfo');
+function sessTick() {
+  const n = session.attempts.length;
+  sessInfo.textContent = 'session: ' + n + ' events | pid: ' +
+    (pidInput.value || '?');
+}
+pidInput.addEventListener('input', sessTick);
+function exportSession() {
+  session.participantId = pidInput.value || 'anonymous';
+  const blob = new Blob([JSON.stringify(session, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'session_' + session.participantId + '_seed' + session.seed + '.json';
+  a.click();
+  console.log('exported session:', session.attempts.length, 'attempts');
+}
+exportBtn.addEventListener('click', exportSession);
+
+let attemptStart = null;      // 本发"布局就绪"时刻（RT 起点）
+let pendingAttempt = null;    // 待补结果的尝试记录
+let successTime = null;       // 命中闪光动画起点
+let lastVx = null, lastVy = null;   // 上帧速度（算加速度用）
+
+function buildWall(cfg) {
+  if (wall) World.remove(world, wall);
+  for (const o of obstacles) World.remove(world, o);
+  obstacles = [];
+  // 每面墙：传感器（反弹由我们自己检测处理）
+  for (const w of cfg.walls) {
+    const body = Bodies.rectangle(w.x, w.y, w.len, w.thickness, {
+      isStatic: true, isSensor: true,
+      angle: Math.PI / 2 + w.angle * Math.PI / 180,
+      restitution: w.e, friction: 0.5 });
+    if (!wall) wall = body; else World.add(world, body);
+  }
+  if (wall) World.add(world, wall);   // 无墙题（T15 等）wall 为 null 时跳过
+  // 障碍（sensor）：圆 / 木板矩形
+  for (const o of cfg.obstacles || []) {
+    let body;
+    if (o.r !== undefined) {
+      body = Bodies.circle(o.x, o.y, o.r, { isStatic: true, isSensor: true,
+        restitution: 0.75, friction: 0.5 });
+    } else {
+      body = Bodies.rectangle(o.x, o.y, o.len, o.thickness,
+        { isStatic: true, isSensor: true, restitution: 0.75, friction: 0.5,
+          angle: Math.PI / 2 + (o.angle || 0) * Math.PI / 180 });
+    }
+    obstacles.push(body);
+    World.add(world, body);
+  }
+}
+
+// 地面镜面反射：触地 vy 反弹、vx 保留（弹跳中允许水平运动，不滚动的
+// 含义是"停稳后不再反向滚"）。firstTouchX = 首次触地 x
+let firstTouchX = null;
+let touchStep = null;
+let flightSteps = 0;      // 每发飞行的帧数（发射时清零）
+const GROUND_BOUNCE_E = 0.5;   // 地面恢复系数（弹跳衰减）
+const GROUND_FRICTION = 0.55; // 地面滚动摩擦：每次触地水平速度保留比例
+Events.on(engine, 'afterUpdate', () => {
+  if (!ball) return;
+  try {
+  const p = ball.position, v = ball.velocity;
+  if (phase === 'flying') {
+    flightSteps++;
+  }
+  // 触地：镜面反射（vy 反弹、vx 保持）
+  if (p.y >= GROUND_Y - BALL_R && v.y > 0 && !ball.isStatic) {
+    if (firstTouchX === null) { firstTouchX = p.x; touchStep = flightSteps; }
+    Body.setPosition(ball, { x: p.x, y: GROUND_Y - BALL_R });
+    // 滚动摩擦：水平速度每次触地衰减（防"滚过环"，逼弹道穿环）
+    Body.setVelocity(ball, { x: v.x * GROUND_FRICTION, y: -v.y * GROUND_BOUNCE_E });
+  }
+  // 回滚冻结：只在球**贴着地面**且速度足够小（停稳后的回滚时刻）才冻结，
+  // 空中（弹跳顶点速度也小）不冻结
+  if (!ball.isStatic && firstTouchX !== null &&
+      p.y >= GROUND_Y - BALL_R - 0.5 &&
+      Math.hypot(v.x, v.y) < 1.5) {
+    Body.setVelocity(ball, { x: 0, y: 0 });
+    Body.setStatic(ball, true);
+  }
+  } catch (err) {
+    const c = document.getElementById('world').getContext('2d');
+    c.fillStyle = '#c0392b'; c.font = 'bold 14px monospace';
+    c.fillText('ground error: ' + err.message + ' @ ' +
+      (err.stack || '').split('\n')[1], 30, 130);
+  }
+});
+
+// 球碰碰撞体：每帧检测（6 点采样防穿透）+ 最近点法向量反射 + 命中点基准 push
+// （单轮版：之前验证过边角不穿模）
+Events.on(engine, 'afterUpdate', () => {
+  if (!ball || !task) return;
+  try {
+    const v = ball.velocity;
+    if (Math.hypot(v.x, v.y) < 0.01) return;
+    const colliders = Gen.collidersOf(task);
+    const pos = ball.position;
+    const prev = { x: pos.x - v.x, y: pos.y - v.y };
+    let hitN = null, hitDist = 0, hitAt = null;
+    for (let sub = 1; sub <= 6 && !hitN; sub++) {
+      const sx = prev.x + (pos.x - prev.x) * sub / 6;
+      const sy = prev.y + (pos.y - prev.y) * sub / 6;
+      for (const c of colliders) {
+        let cx, cy, dist, R;
+        if (c.kind === 'wall') {
+          const abx = c.bx - c.ax, aby = c.by - c.ay;
+          const ab2 = abx * abx + aby * aby || 1;
+          const t = Math.max(0, Math.min(1,
+            ((sx - c.ax) * abx + (sy - c.ay) * aby) / ab2));
+          cx = c.ax + t * abx; cy = c.ay + t * aby;
+          R = BALL_R + c.thick / 2 + 1;
+        } else {
+          cx = c.x; cy = c.y;
+          R = BALL_R + c.r + 1;
+        }
+        const ddx = sx - cx, ddy = sy - cy;
+        dist = Math.hypot(ddx, ddy);
+        if (dist < R && dist > 0.01) {
+          hitN = { nx: ddx / dist, ny: ddy / dist, e: c.e, R };
+          hitDist = dist; hitAt = { x: sx, y: sy };
+          break;
+        }
+      }
+    }
+    if (hitN) {
+      const dot = v.x * hitN.nx + v.y * hitN.ny;
+      if (dot < 0) {
+        const r = Gen.reflect(v.x, v.y, hitN.nx, hitN.ny, hitN.e);
+        const push = hitN.R + 0.5 - hitDist;
+        Body.setPosition(ball, {
+          x: hitAt.x + hitN.nx * push, y: hitAt.y + hitN.ny * push });
+        Body.setVelocity(ball, { x: r.vx, y: r.vy });
+      }
+    }
+  } catch (err) {
+    const c = document.getElementById('world').getContext('2d');
+    c.fillStyle = '#c0392b'; c.font = 'bold 14px monospace';
+    c.fillText('collision error: ' + err.message + ' @ ' +
+      (err.stack || '').split('\n')[1], 30, 110);
+  }
+});
+
+// 实验模式题库：每次打开随机洗牌（种子记入会话可复现数据），
+// 前 10 题 = 练习（抽 10 个不同模板，保证练习覆盖多样性），之后正式题
+let expOrder = null;
+function expSequence() {
+  if (expOrder) return expOrder;
+  const tasks = window.BANK ? window.BANK.tasks.slice() : [];
+  // Fisher-Yates 洗牌（随机种子）
+  const shuffleSeed = (Date.now() % 1000000) + Math.floor(Math.random() * 1000);
+  session.shuffleSeed = shuffleSeed;
+  let seed = shuffleSeed;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  for (let i = tasks.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [tasks[i], tasks[j]] = [tasks[j], tasks[i]];
+  }
+  // 练习 10 题：从 15 个模板各取 1 题（随机 10 个模板）
+  const byTemplate = {};
+  for (const t of tasks) {
+    if (!byTemplate[t.template]) byTemplate[t.template] = t;
+  }
+  const tpls = Object.keys(byTemplate);
+  for (let i = tpls.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [tpls[i], tpls[j]] = [tpls[j], tpls[i]];
+  }
+  const practice = tpls.slice(0, 10).map(t => byTemplate[t]);
+  // 正式题 = 剩余题洗牌（去重练习题的 id）
+  const practiceIds = new Set(practice.map(t => t.id));
+  const rest = tasks.filter(t => !practiceIds.has(t.id));
+  expOrder = practice.concat(rest);
+  return expOrder;
+}
+
+function nextLevel() {
+  let cfg, band;
+  if (EXPERIMENT && levelNo >= EXPERIMENT_N + 10) {
+    // 实验模式：10 练习 + 90 正式全部完成 → 结束页
+    showEndScreen();
+    return;
+  }
+  if (EXPERIMENT && window.EXPERIMENT_BANK && window.EXPERIMENT_BANK.tasks &&
+      window.EXPERIMENT_BANK.tasks.length > 0) {
+    // 实验模式（预生成序列）：前 10 练习 + 90 正式（15 模板×2 原题+4 衍生，混排）
+    const seqB = window.EXPERIMENT_BANK.tasks;
+    const idxB = levelNo;
+    if (idxB >= seqB.length) { showEndScreen(); return; }
+    const tB = seqB[idxB];
+    band = tB.band;
+    cfg = { template: tB.template, band: tB.band, trapDepth: tB.trapDepth,
+      walls: tB.walls, obstacles: tB.obstacles,
+      targetX: tB.targetX, targetY: tB.targetY, targetR: tB.targetR,
+      bestV0: tB.bestV0, bestTheta: tB.bestTheta,
+      fromBank: true, bankId: tB.baseTaskId,
+      isPractice: idxB < 10,
+      isDerivative: !!tB.isDerivative,
+      derivativeOffsetPx: tB.derivativeOffsetPx || 0 };
+  } else if (EXPERIMENT && window.BANK && window.BANK.tasks && window.BANK.tasks.length > 0) {
+    // 实验模式（回退）：随机顺序；前 10 题练习
+    const seq = expSequence();
+    const idx = levelNo;      // levelNo = 已显示的题数，正好是下一题的索引
+    const t = seq[idx % seq.length];
+    band = t.band;
+    const isPractice = idx < 10;
+    cfg = { template: t.template, band: t.band, trapDepth: t.trapDepth,
+      walls: t.fullParams.walls.map(w => ({ angle: w.angle, x: w.x, y: w.y,
+        len: w.len, thickness: w.thickness, e: w.e })),
+      obstacles: t.fullParams.obstacles.map(o => (o.r !== undefined
+        ? { x: o.x, y: o.y, r: o.r }
+        : { x: o.x, y: o.y, len: o.len, thickness: o.thickness,
+            angle: o.angle })),
+      targetX: t.fullParams.targetX, targetY: t.fullParams.targetY,
+      targetR: t.fullParams.targetR,
+      bestV0: t.bestSolution.v0, bestTheta: t.bestSolution.thetaDeg,
+      fromBank: true, bankId: t.id, isPractice };
+  } else if (window.BANK && window.BANK.tasks && window.BANK.tasks.length > 0) {
+    // 测试模式：按题库顺序出题（全部经 Matter 实测验证可解）
+    const t = window.BANK.tasks[levelNo % window.BANK.tasks.length];
+    band = t.band;
+    cfg = { template: t.template, band: t.band, trapDepth: t.trapDepth,
+      walls: t.fullParams.walls.map(w => ({ angle: w.angle, x: w.x, y: w.y,
+        len: w.len, thickness: w.thickness, e: w.e })),
+      obstacles: t.fullParams.obstacles.map(o => (o.r !== undefined
+        ? { x: o.x, y: o.y, r: o.r }
+        : { x: o.x, y: o.y, len: o.len, thickness: o.thickness,
+            angle: o.angle })),
+      targetX: t.fullParams.targetX, targetY: t.fullParams.targetY,
+      targetR: t.fullParams.targetR,
+      bestV0: t.bestSolution.v0, bestTheta: t.bestSolution.thetaDeg,
+      fromBank: true, bankId: t.id };
+  } else {
+    // 开发模式：随机生成（模板×档位轮换）
+    band = BAND_ORDER[levelNo % 3];
+    const tpl = Gen.TEMPLATES[levelNo % Gen.TEMPLATES.length];
+    cfg = Gen.generate(band, tpl);
+  }
+  task = cfg;
+  levelNo += 1;
+  derivIdx = 0;
+  baseTarget = null;   // 换关重置衍生状态
+  task.isWarmup = (levelNo === 1);        // 第 1 关 = 预热关（不计入分析）
+  buildWall(task);
+  resetBall();
+  document.getElementById('level').textContent = EXPERIMENT
+    ? '第 ' + levelNo + ' 题' + (task.isPractice ? '（练习）' : '')
+    : 'Level ' + levelNo + (task.isWarmup ? ' \u00b7 warmup' : '') +
+      ' \u00b7 ' + task.template + ' \u00b7 trap ' + band +
+      ' (d=' + task.trapDepth.toFixed(1) + ')';
+  // 每题目标提示
+  const toast = document.getElementById('goalToast');
+  toast.style.opacity = 1;
+  setTimeout(() => { toast.style.opacity = 0; }, 1600);
+}
+
+// 开始画面
+document.getElementById('startBtn').addEventListener('click', () => {
+  document.getElementById('startScreen').style.display = 'none';
+});
+
+let ball = null;
+let attempt = 1;
+let phase = 'ready';        // ready | flying | success | miss
+let trail = [];             // 轨迹点（学长点名：轨迹要记录）
+const frames = [];          // 每帧物理状态导出（学长点名：每帧可导出）
+
+const canvas = document.getElementById('world');
+const ctx = canvas.getContext('2d');
+
+function resetBall() {
+  if (ball) World.remove(world, ball);
+  ball = Bodies.circle(LAUNCH.x, LAUNCH.y, BALL_R, {
+    isStatic: true,                          // 发射前固定，不受重力
+    restitution: 0, friction: 0.3, frictionAir: 0 });   // 质点模型：触地即停，不弹不滚
+  World.add(world, ball);
+  trail = [];
+  frames.length = 0;
+  firstTouchX = null;
+  touchStep = null;
+  flightSteps = 0;
+  attemptStart = performance.now();   // RT 起点：布局就绪
+  phase = 'ready';
+  setStatus('ready');
+  launchBtn.disabled = false;
+}
+
+function setStatus(s) {
+  const el = document.getElementById('status');
+  // 实验模式：中文状态
+  const zhMap = { 'ready': '就绪', 'flying\u2026': '飞行中',
+    'SUCCESS \u2713': '成功！按 R 进入下一关', 'miss': '未命中', 'timeout': '超时',
+    'out': '出界' };
+  el.textContent = EXPERIMENT ? (zhMap[s] || s) : s;
+  // 状态颜色编码
+  if (s.startsWith('SUCCESS')) el.style.color = '#27ae60';
+  else if (s.startsWith('miss') || s.startsWith('your error')) el.style.color = '#c0392b';
+  else if (s.startsWith('flying')) el.style.color = '#2a78d6';
+  else el.style.color = '#555';
+}
+const launchBtn = document.getElementById('launch');
+const attemptEl = document.getElementById('attempt');
+const v0input = document.getElementById('v0');
+const thinput = document.getElementById('theta');
+const v0out = document.getElementById('v0out');
+const thout = document.getElementById('thout');
+
+// 滑杆数值实时显示
+v0input.addEventListener('input', () => { v0out.textContent = (+v0input.value).toFixed(1); });
+thinput.addEventListener('input', () => { thout.textContent = (+thinput.value).toFixed(1); });
+
+function doLaunch(v0, thetaRad) {
+  Body.setStatic(ball, false);              // 解锁，受重力
+  Body.setVelocity(ball, {
+    x: v0 * Math.cos(thetaRad),
+    y: -v0 * Math.sin(thetaRad) });          // 向上为正
+  firstTouchX = null;
+  touchStep = null;
+  flightSteps = 0;
+  // 记录本次尝试（结果稍后补）
+  pendingAttempt = {
+    type: 'attempt',
+    t: Date.now(),
+    rtMs: Math.round(performance.now() - attemptStart),
+    level: levelNo,
+    band: task.band,
+    trapDepth: +task.trapDepth.toFixed(2),
+    template: task.template,
+    walls: task.walls.map(w => ({ angle: +w.angle.toFixed(1), x: +w.x.toFixed(0),
+      y: +w.y.toFixed(0), len: +w.len.toFixed(0), e: +w.e.toFixed(2) })),
+    obstacles: (task.obstacles || []).map(o => (o.r !== undefined
+      ? { x: +o.x.toFixed(0), y: +o.y.toFixed(0), r: +o.r.toFixed(0) }
+      : { x: +o.x.toFixed(0), y: +o.y.toFixed(0),
+          len: +o.len.toFixed(0), thickness: +o.thickness.toFixed(0),
+          angle: +o.angle.toFixed(0) })),
+    target: { x: task.targetX, y: task.targetY, r: task.targetR },
+    v0: v0, thetaDeg: Math.round(thetaRad * 180 / Math.PI),
+    attemptNo: attempt,
+    warmup: !!task.isWarmup,
+    practice: !!task.isPractice,          // 发射时记录（判定时 task 可能已换关）
+    derivative: task.isDerivative ? {
+      offsetPx: task.derivativeOffsetPx, baseTaskId: task.bankId } : undefined,
+  };
+  phase = 'flying';
+  setStatus('flying…');
+  launchBtn.disabled = true;
+}
+
+launchBtn.addEventListener('click', () => {
+  if (phase !== 'ready') return;
+  const v0 = parseFloat(v0input.value);
+  const th = parseFloat(thinput.value) * Math.PI / 180;
+  doLaunch(v0, th);
+});
+
+// ---------- 拖拽发射（弹弓式） ----------
+let dragging = false, dragPos = null;
+function canvasPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+canvas.addEventListener('mousedown', (e) => {
+  if (phase !== 'ready' || !ball) return;
+  const p = canvasPos(e);
+  if (Math.hypot(p.x - ball.position.x, p.y - ball.position.y) < 34) {
+    dragging = true; dragPos = p;
+  }
+});
+canvas.addEventListener('mousemove', (e) => {
+  if (dragging) dragPos = canvasPos(e);
+});
+canvas.addEventListener('mouseup', (e) => {
+  if (!dragging || !dragPos) return;
+  dragging = false;
+  const p = canvasPos(e);
+  const dx = ball.position.x - p.x;          // 反向：往哪拉，球往反方向飞
+  const dy = ball.position.y - p.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 6) return;
+  const v0 = Math.min(dist * 0.5, 40);       // 拉距 → 力度（0.5 倍，上限 40）
+  const theta = Math.atan2(-dy, dx);         // 向上为正，全向
+  // 同步滑杆显示
+  v0input.value = v0; v0out.textContent = v0;
+  thinput.value = ((Math.round(theta * 180 / Math.PI) % 360) + 360) % 360;
+  thout.textContent = (+thinput.value).toFixed(1);
+  doLaunch(v0, theta);
+});
+
+// ---------- 每帧判定 + 状态导出 ----------
+Events.on(engine, 'afterUpdate', () => {
+  if (!ball || phase === 'ready') return;
+  try {
+  const b = ball.position;
+  const v = ball.velocity;
+  trail.push({ x: b.x, y: b.y });
+  // 每帧导出：加速度用相邻帧速度差分
+  const ax = lastVx === null ? null : +(v.x - lastVx).toFixed(3);
+  const ay = lastVy === null ? null : +(v.y - lastVy).toFixed(3);
+  lastVx = v.x; lastVy = v.y;
+  frames.push({ t: Date.now(), level: levelNo,
+    ball: { x: +b.x.toFixed(2), y: +b.y.toFixed(2),
+    vx: +v.x.toFixed(2), vy: +v.y.toFixed(2), ax: ax, ay: ay, r: BALL_R },
+    walls: task.walls.map(w => ({ x: +w.x.toFixed(1), y: +w.y.toFixed(1),
+      len: +w.len.toFixed(1), angle: +w.angle.toFixed(1), e: +w.e.toFixed(2) })),
+    obstacles: (task.obstacles || []).map(o => (o.r !== undefined
+      ? { x: +o.x.toFixed(1), y: +o.y.toFixed(1), r: +o.r.toFixed(1) }
+      : { x: +o.x.toFixed(1), y: +o.y.toFixed(1),
+          len: +o.len.toFixed(1), thickness: +o.thickness.toFixed(1),
+          angle: +o.angle.toFixed(1) })),
+    target: { x: task.targetX, y: task.targetY, r: task.targetR },
+    trapDepth: +task.trapDepth.toFixed(2) });
+
+  // 进圈优先；其余情形及时判 miss（不再等圆球滚动停）
+  if (phase === 'flying') {
+    const d = Math.hypot(b.x - task.targetX, b.y - task.targetY);
+    if (d <= task.targetR) {
+      phase = 'success'; setStatus('SUCCESS ✓');
+      successTime = performance.now();      // 命中闪光动画起点
+      if (pendingAttempt) { pendingAttempt.result = 'success';
+        pendingAttempt.firstTouchX = firstTouchX !== null ?
+          +firstTouchX.toFixed(1) : null;
+        session.attempts.push(pendingAttempt); pendingAttempt = null;
+        sessTick(); }
+    }
+    else if (flightSteps > 700) { phase = 'miss'; setStatus('miss'); finishAttemptRecord('timeout'); }
+    else if (Math.hypot(v.x, v.y) < 2 &&
+             b.y >= GROUND_Y - BALL_R - 0.5) {
+      phase = 'miss'; setStatus('miss'); finishAttemptRecord('miss');
+    }
+    else if (b.x > W + 60 || b.x < -60) { phase = 'miss'; setStatus('miss'); finishAttemptRecord('out'); }
+  }
+  if (phase === 'success' || phase === 'miss') {
+    launchBtn.disabled = false;
+  }
+  } catch (err) {
+    const c = document.getElementById('world').getContext('2d');
+    c.fillStyle = '#c0392b'; c.font = 'bold 14px monospace';
+    c.fillText('judge error: ' + err.message + ' @ ' +
+      (err.stack || '').split('\n')[1], 30, 150);
+  }
+});
+
+// 重置下一尝试（5 次后自动换关）
+// 重置下一尝试（5 次后自动换关）；测试功能（正式实验前移除）
+let showAnswer = false;
+// 实验结束页：统计 + 显示
+function computeStats() {
+  const byLevel = {};
+  let attempts = 0;
+  for (const a of session.attempts) {
+    if (a.practice) continue;
+    attempts++;
+    if (!byLevel[a.level]) byLevel[a.level] = false;
+    if (a.result === 'success') byLevel[a.level] = true;
+  }
+  const levels = Object.keys(byLevel);
+  const passed = levels.filter(l => byLevel[l]).length;
+  return { total: levels.length, passed, attempts,
+    rate: levels.length ? Math.round(passed / levels.length * 100) : 0 };
+}
+function showEndScreen() {
+  const s = computeStats();
+  document.getElementById('endPassed').textContent = s.passed;
+  document.getElementById('endTotal').textContent = s.total;
+  document.getElementById('endAttempts').textContent = s.attempts;
+  document.getElementById('endRate').textContent = s.rate + '%';
+  document.getElementById('endScreen').style.display = 'flex';
+  document.getElementById('endContinue').style.display =
+    EXPERIMENT ? 'none' : 'inline-block';
+  // 实验模式：数据自动上传服务器（失败回退本地下载）
+  if (EXPERIMENT && !session.exported) {
+    session.exported = true;
+    session.participantId = pidInput.value || 'anonymous';
+    const submit = document.getElementById('endScreen').querySelector('.end-note');
+    fetch('/api/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(session),
+    }).then(r => r.json()).then(res => {
+      if (submit) submit.textContent = '数据已自动上传 ✓ 感谢参与！';
+    }).catch(e => {
+      // 回退：本地下载
+      try {
+        const blob = new Blob([JSON.stringify(session, null, 2)],
+          { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'session_' + session.participantId + '_seed' +
+          session.seed + '.json';
+        a.click();
+        if (submit) submit.textContent =
+          '网络异常，数据已下载到本地，请将它发送给实验员。';
+      } catch (e2) { console.log('export failed:', e2.message); }
+    });
+  }
+}
+document.getElementById('endContinue').addEventListener('click', () => {
+  document.getElementById('endScreen').style.display = 'none';
+});
+// 衍生题（师兄第 6 点）：目标环沿最优轨迹前移，测被试反应偏差
+// D 键循环：原题 → 前移 50px → 前移 100px → 前移 150px → 原题
+const DERIV_OFFSETS = [0, 50, 100, 150];
+let derivIdx = 0;
+let baseTarget = null;
+function applyDerivative(offsetPx) {
+  if (offsetPx === 0) {
+    if (baseTarget) { task.targetX = baseTarget.x; task.targetY = baseTarget.y; }
+    return '原题';
+  }
+  const path = Gen.simulate(task, task.bestV0, task.bestTheta).path;
+  const bx = baseTarget ? baseTarget.x : task.targetX;
+  const by = baseTarget ? baseTarget.y : task.targetY;
+  let minD = Infinity, minI = 0;
+  for (let i = 0; i < path.length; i++) {
+    const d = Math.hypot(path[i].x - bx, path[i].y - by);
+    if (d < minD) { minD = d; minI = i; }
+  }
+  let j = minI, acc = 0;
+  while (j > 0 && acc < offsetPx) {
+    acc += Math.hypot(path[j].x - path[j - 1].x, path[j].y - path[j - 1].y);
+    j--;
+  }
+  task.targetX = path[j].x; task.targetY = path[j].y;
+  return '前移 ' + offsetPx + 'px';
+}
+let answerPath = null, answerPathFor = null;   // 答案轨迹缓存
+document.getElementById('gotoBtn').addEventListener('click', () => {
+  const n = parseInt(document.getElementById('gotoLevel').value, 10);
+  if (n >= 1 && phase !== 'flying') {
+    levelNo = n - 1;
+    attempt = 1;
+    attemptEl.textContent = attempt;
+    nextLevel();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.repeat) return;      // 按住按键的重复触发：忽略
+  const k = e.key.toLowerCase();
+  // 测试快捷键：N 直接跳下一关（实验模式禁用）
+  if (!EXPERIMENT && k === 'n' && phase !== 'flying') {
+    attempt = 1;
+    attemptEl.textContent = attempt;
+    nextLevel();
+    return;
+  }
+  // 测试功能：A 键切换答案显示（实验模式禁用）
+  // 测试功能：E 键预览结束页（实验模式禁用）
+  if (!EXPERIMENT && k === 'e') {
+    showEndScreen();
+  }
+  // 测试功能：D 键切换衍生题（实验模式禁用）
+  if (!EXPERIMENT && k === 'd' && phase === 'ready' && task && task.bestV0 !== undefined) {
+    if (!baseTarget) baseTarget = { x: task.targetX, y: task.targetY };
+    derivIdx = (derivIdx + 1) % DERIV_OFFSETS.length;
+    const label = applyDerivative(DERIV_OFFSETS[derivIdx]);
+    setStatus('衍生题: ' + label + '（D 键切换）');
+  }
+  if (!EXPERIMENT && k === 'a') {
+    showAnswer = !showAnswer;
+    if (showAnswer && task) {
+      const v0 = task.bestV0, th = task.bestTheta;
+      if (v0 !== undefined) setStatus('答案: v\u2080=' + v0.toFixed(1) + ' \u03b8=' + th.toFixed(1) + '\u00b0（A 键关闭）');
+      else setStatus('本题无预存答案（开发模式随机关）');
+    } else if (!showAnswer) setStatus('ready');
+    return;
+  }
+  if (k === 'r' && phase !== 'flying') {
+    if (phase === 'success') {
+      // 成功后 R 直接进下一关（不重试成功关）
+      attempt = 1;
+      nextLevel();
+    } else if (attempt >= 5) {
+      attempt = 1;
+      nextLevel();                       // 换新关
+    } else {
+      attempt += 1;
+      resetBall();
+    }
+    attemptEl.textContent = attempt;
+  }
+});
+// ---------- 渲染 ----------
+// 页面不可见时暂停渲染（防后台空烧 CPU）
+let rafActive = true;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { rafActive = false; }
+  else if (!rafActive) { rafActive = true; draw(); }
+});
+
+// 答案轨迹的离线模拟：独立 Matter 世界 + 游戏同款物理（准确）
+function simulatePath(task, v0, thDeg) {
+  const eng = Engine.create(); eng.gravity.scale = 0.003598;
+  Composite.add(eng.world, [
+    Bodies.rectangle(450, 560, 1800, 80, { isStatic: true, isSensor: true })]);
+  for (const w of task.walls) Composite.add(eng.world, Bodies.rectangle(
+    w.x, w.y, w.len, w.thickness,
+    { isStatic: true, isSensor: true, angle: Math.PI / 2 + w.angle * Math.PI / 180 }));
+  for (const o of task.obstacles || []) {
+    if (o.r !== undefined) {
+      Composite.add(eng.world,
+        Bodies.circle(o.x, o.y, o.r, { isStatic: true, isSensor: true }));
+    } else {
+      Composite.add(eng.world, Bodies.rectangle(o.x, o.y, o.len, o.thickness,
+        { isStatic: true, isSensor: true,
+          angle: Math.PI / 2 + (o.angle || 0) * Math.PI / 180 }));
+    }
+  }
+  const b = Bodies.circle(110, 130, BALL_R,
+    { isStatic: true, restitution: 0, friction: 0.3, frictionAir: 0 });
+  Composite.add(eng.world, b);
+  const colliders = Gen.collidersOf(task);
+  let touched = false;
+  Events.on(eng, 'afterUpdate', () => {
+    const pos = b.position, vv = b.velocity;
+    // 多轮碰撞（与游戏同款）
+    for (let round = 0; round < 3; round++) {
+      if (Math.hypot(vv.x, vv.y) < 0.01 || b.isStatic) break;
+      const prev = { x: pos.x - vv.x, y: pos.y - vv.y };
+      let hitN = null, hitDist = Infinity, hitAt = null;
+      for (let sub = 1; sub <= 6; sub++) {
+        const sx = prev.x + (pos.x - prev.x) * sub / 6;
+        const sy = prev.y + (pos.y - prev.y) * sub / 6;
+        for (const c of colliders) {
+          let cx, cy, dist, R;
+          if (c.kind === 'wall') {
+            const abx = c.bx - c.ax, aby = c.by - c.ay;
+            const ab2 = abx * abx + aby * aby || 1;
+            const t = Math.max(0, Math.min(1,
+              ((sx - c.ax) * abx + (sy - c.ay) * aby) / ab2));
+            cx = c.ax + t * abx; cy = c.ay + t * aby;
+            R = BALL_R + c.thick / 2 + 1;
+          } else { cx = c.x; cy = c.y; R = BALL_R + c.r + 1; }
+          const ddx = sx - cx, ddy = sy - cy;
+          dist = Math.hypot(ddx, ddy);
+          if (dist < R && dist > 0.01 && dist < hitDist) {
+            hitN = { nx: ddx / dist, ny: ddy / dist, e: c.e, R };
+            hitDist = dist; hitAt = { x: sx, y: sy };
+          }
+        }
+      }
+      if (!hitN) break;
+      const dot = vv.x * hitN.nx + vv.y * hitN.ny;
+      if (dot >= 0) break;
+      const r = Gen.reflect(vv.x, vv.y, hitN.nx, hitN.ny, hitN.e);
+      const push = hitN.R + 0.5 - hitDist;
+      Body.setPosition(b, { x: hitAt.x + hitN.nx * push, y: hitAt.y + hitN.ny * push });
+      Body.setVelocity(b, { x: r.vx, y: r.vy });
+    }
+    // 地面镜面反射 + 弹尽冻结（与游戏同款）
+    if (pos.y >= GROUND_Y - BALL_R && vv.y > 0 && !b.isStatic) {
+      if (!touched) touched = true;
+      Body.setPosition(b, { x: pos.x, y: GROUND_Y - BALL_R });
+      Body.setVelocity(b, { x: vv.x * GROUND_FRICTION, y: -vv.y * GROUND_BOUNCE_E });
+    }
+    if (!b.isStatic && touched && pos.y >= GROUND_Y - BALL_R - 0.5 &&
+        Math.hypot(vv.x, vv.y) < 1.5) {
+      Body.setVelocity(b, { x: 0, y: 0 });
+      Body.setStatic(b, true);
+    }
+  });
+  Engine.update(eng, 16.67);
+  Body.setStatic(b, false);
+  Body.setVelocity(b, {
+    x: v0 * Math.cos(thDeg * Math.PI / 180),
+    y: -v0 * Math.sin(thDeg * Math.PI / 180) });
+  const path = [];
+  for (let i = 0; i < 1200; i++) {
+    Engine.update(eng, 16.67);
+    path.push({ x: b.position.x, y: b.position.y });
+    if (b.isStatic) break;
+  }
+  return path;
+}
+
+function draw() {
+  if (document.hidden) return;      // 后台暂停，恢复由 visibilitychange 触发
+  try {
+  ctx.clearRect(0, 0, W, H);
+  // 天空渐变
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#e8f1fb'); sky.addColorStop(0.75, '#f6f9fd');
+  sky.addColorStop(1, '#ffffff');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  // 地面（渐变 + 顶部阴影线）
+  const gnd = ctx.createLinearGradient(0, GROUND_Y, 0, H);
+  gnd.addColorStop(0, '#d5dbe3'); gnd.addColorStop(1, '#c3cad3');
+  ctx.fillStyle = gnd; ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = 'rgba(90,105,120,.35)'; ctx.fillRect(0, GROUND_Y, W, 2.5);
+  // 墙（按材质渲染：木头低弹/橡胶中弹/弹簧高弹 + 材质标注）——循环画所有墙
+  const wallMat = (e) => {
+    if (e < 0.72) return { label: 'wood', zh: '木', c1: '#8a6b3f', c2: '#c09a5e', edge: '#5f4a2c' };
+    if (e < 0.9) return { label: 'rubber', zh: '橡胶', c1: '#3c4148', c2: '#6a737d', edge: '#2a2e33' };
+    return { label: 'spring', zh: '弹簧', c1: '#5f9fd8', c2: '#aed6f1', edge: '#3a6c9c' };
+  };
+  for (const wc of task.walls) {
+    const m = wallMat(wc.e);
+    ctx.save();
+    ctx.translate(wc.x, wc.y);
+    ctx.rotate(Math.PI / 2 + wc.angle * Math.PI / 180);
+    ctx.fillStyle = 'rgba(60,50,30,.18)';
+    ctx.fillRect(-wc.len / 2 + 3, -wc.thickness / 2 + 4, wc.len, wc.thickness);
+    const wg = ctx.createLinearGradient(-wc.len / 2, 0, wc.len / 2, 0);
+    wg.addColorStop(0, m.c1); wg.addColorStop(0.5, m.c2); wg.addColorStop(1, m.c1);
+    ctx.fillStyle = wg;
+    ctx.fillRect(-wc.len / 2, -wc.thickness / 2, wc.len, wc.thickness);
+    ctx.strokeStyle = m.edge; ctx.lineWidth = 1.5;
+    ctx.strokeRect(-wc.len / 2, -wc.thickness / 2, wc.len, wc.thickness);
+    // 材质标注（随墙旋转）
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 11px -apple-system, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(m.zh, 0, 0);
+    ctx.restore();
+  }
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+  // 障碍（圆 / 木板矩形）
+  for (const o of task.obstacles || []) {
+    if (o.r !== undefined) {
+      // 橡胶圆球（与橡胶墙/橡胶板一致）
+      ctx.fillStyle = 'rgba(50,40,30,.15)';
+      ctx.beginPath(); ctx.arc(o.x + 2, o.y + 3, o.r, 0, Math.PI * 2); ctx.fill();
+      const og = ctx.createRadialGradient(o.x - o.r * 0.3, o.y - o.r * 0.4,
+        o.r * 0.2, o.x, o.y, o.r);
+      og.addColorStop(0, '#8a949e'); og.addColorStop(1, '#4a5158');
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+      ctx.fillStyle = og; ctx.fill();
+      ctx.strokeStyle = '#2a2e33'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 9px -apple-system, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('橡胶', o.x, o.y);
+      ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+    } else {
+      // 木板：旋转矩形（橡胶材质 e=0.75，与橡胶墙一致）
+      ctx.save();
+      ctx.translate(o.x, o.y);
+      ctx.rotate(Math.PI / 2 + (o.angle || 0) * Math.PI / 180);
+      ctx.fillStyle = 'rgba(50,40,30,.15)';
+      ctx.fillRect(-o.len / 2 + 2, -o.thickness / 2 + 2, o.len, o.thickness);
+      ctx.fillStyle = '#6a737d';
+      ctx.fillRect(-o.len / 2, -o.thickness / 2, o.len, o.thickness);
+      ctx.strokeStyle = '#2a2e33'; ctx.lineWidth = 1.2;
+      ctx.strokeRect(-o.len / 2, -o.thickness / 2, o.len, o.thickness);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 9px -apple-system, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('橡胶', 0, 0);
+      ctx.restore();
+      ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+    }
+  }
+  // 目标区（只留主环；命中时脉冲放大变色）
+  const pulse = (successTime && performance.now() - successTime < 1000)
+    ? 1 + 0.25 * Math.sin((performance.now() - successTime) / 40) : 1;
+  ctx.beginPath(); ctx.arc(task.targetX, task.targetY, task.targetR * pulse,
+    0, Math.PI * 2);
+  ctx.strokeStyle = pulse > 1 ? '#ff6b35' : '#c0392b';
+  ctx.lineWidth = pulse > 1 ? 5 : 3.5; ctx.stroke();
+  ctx.fillStyle = 'rgba(192,57,43,0.07)'; ctx.fill();
+  // 答案轨迹（A 键开关）：离线 Matter 模拟（与游戏同款物理，准确）
+  if (showAnswer && task && task.bestV0 !== undefined) {
+    if (!answerPath || answerPathFor !== task) {
+      try {
+        answerPath = simulatePath(task, task.bestV0, task.bestTheta);
+        answerPathFor = task;
+      } catch (err) {
+        // 错误直接画在画布上（Safari file:// 的 window.onerror 会屏蔽详情）
+        ctx.fillStyle = '#c0392b'; ctx.font = 'bold 14px monospace';
+        ctx.fillText('answer error: ' + err.message + ' @ ' +
+          (err.stack || '').split('\n')[1], 30, 90);
+        answerPath = null;
+      }
+    }
+    if (!answerPath) return;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    for (const p of answerPath) ctx.lineTo(p.x, p.y);
+    ctx.strokeStyle = '#27ae60'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#27ae60'; ctx.font = 'bold 13px -apple-system, sans-serif';
+    ctx.fillText('answer: v₀=' + task.bestV0.toFixed(1) +
+      ' θ=' + task.bestTheta.toFixed(1) + '°',
+      task.targetX - 70, task.targetY - task.targetR - 10);
+  }
+  // 轨迹拖尾（渐变蓝）
+  if (trail.length > 1) {
+    ctx.beginPath(); ctx.moveTo(trail[0].x, trail[0].y);
+    for (const p of trail) ctx.lineTo(p.x, p.y);
+    ctx.strokeStyle = 'rgba(42,120,214,.75)'; ctx.lineWidth = 2.4; ctx.stroke();
+  }
+  // miss 落点标记（X）
+  if (phase === 'miss' && firstTouchX !== null) {
+    ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(firstTouchX - 8, GROUND_Y - BALL_R - 8);
+    ctx.lineTo(firstTouchX + 8, GROUND_Y - BALL_R + 8);
+    ctx.moveTo(firstTouchX + 8, GROUND_Y - BALL_R - 8);
+    ctx.lineTo(firstTouchX - 8, GROUND_Y - BALL_R + 8);
+    ctx.stroke();
+  }
+  // 球（径向渐变高光 + 投影；位置做帧间插值，消除慢放跳格）
+  if (ball) {
+    let rx = ball.position.x, ry = ball.position.y;
+    if (lastPhysTime !== null && !ball.isStatic &&
+        Math.hypot(ball.velocity.x, ball.velocity.y) > 0.05) {
+      const f = Math.min(1, (performance.now() - lastPhysTime) / SLOWMO_MS);
+      rx = ball.position.x + ball.velocity.x * f;
+      ry = ball.position.y + ball.velocity.y * f;
+    }
+    ctx.save();
+    // 廉价投影：椭圆阴影（不用 shadowBlur）
+    ctx.fillStyle = 'rgba(50,40,30,.18)';
+    ctx.beginPath(); ctx.ellipse(rx + 2, ry + BALL_R * 0.7, BALL_R * 0.9,
+      BALL_R * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+    const bg = ctx.createRadialGradient(rx - 3, ry - 4, 1.5, rx, ry, BALL_R);
+    bg.addColorStop(0, '#ff8a75'); bg.addColorStop(0.55, '#d94a3a');
+    bg.addColorStop(1, '#a83224');
+    ctx.beginPath(); ctx.arc(rx, ry, BALL_R, 0, Math.PI * 2);
+    ctx.fillStyle = bg; ctx.fill();
+    ctx.restore();
+  }
+  // 发射点（小炮台）
+  ctx.save();
+  ctx.translate(LAUNCH.x, LAUNCH.y);
+  ctx.fillStyle = '#4a3f30';
+  ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#6b5c42';
+  ctx.beginPath(); ctx.arc(-1.5, -1.5, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // 拖拽瞄准线
+  if (dragging && dragPos && ball) {
+    const dx = ball.position.x - dragPos.x, dy = ball.position.y - dragPos.y;
+    // 拉拽线（球 → 鼠标）
+    ctx.beginPath(); ctx.moveTo(ball.position.x, ball.position.y);
+    ctx.lineTo(dragPos.x, dragPos.y);
+    ctx.strokeStyle = '#5c4a32'; ctx.lineWidth = 2.5; ctx.stroke();
+    // 发射方向虚线（反向）：力度色阶（弱灰 → 强红）
+    const power = Math.min(Math.hypot(dx, dy) * 0.5, 40) / 40;
+    const rCol = Math.round(192 + (138 - 192) * power);
+    const gCol = Math.round(57 + (143 - 57) * power);
+    const bCol = Math.round(43 + (152 - 43) * power);
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath(); ctx.moveTo(ball.position.x, ball.position.y);
+    ctx.lineTo(ball.position.x + dx * 1.5, ball.position.y + dy * 1.5);
+    ctx.strokeStyle = 'rgb(' + rCol + ',' + gCol + ',' + bCol + ')';
+    ctx.lineWidth = 3.5; ctx.stroke();
+    ctx.setLineDash([]);
+    // 力度数值（实验模式不显示，避免给被试量化信息）
+    if (!EXPERIMENT) {
+      ctx.fillStyle = '#444'; ctx.font = 'bold 14px -apple-system, sans-serif';
+      ctx.fillText('v\u2080 = ' + (power * 40).toFixed(1),
+        ball.position.x + dx * 1.5 + 8, ball.position.y + dy * 1.5 - 8);
+    }
+  }
+  } catch (err) {
+    ctx.fillStyle = '#c0392b'; ctx.font = 'bold 14px monospace';
+    ctx.fillText('draw error: ' + err.message + ' @ ' +
+      (err.stack || '').split('\n')[1], 30, 170);
+  }
+  requestAnimationFrame(draw);
+}
+
+nextLevel();          // 初始关（shallow 档）
+// 慢放播放：物理步长保持 16.67（物理与解析一致），更新频率降到 ~36Hz（0.6 倍速）
+// （师兄反馈：动画太快看不清；如需调倍速改下面的 28ms）
+// 渲染端对球位置插值（见 draw），消除 36Hz 物理 vs 60fps 渲染的跳格
+const SLOWMO_MS = 28;
+let lastPhysTime = null;
+setInterval(() => {
+  try {
+    Engine.update(engine, 16.67);
+    lastPhysTime = performance.now();
+  } catch (err) {
+    const c = document.getElementById('world').getContext('2d');
+    c.fillStyle = '#c0392b'; c.font = 'bold 14px monospace';
+    c.fillText('physics error: ' + err.message + ' @ ' +
+      (err.stack || '').split('\n')[1], 30, 190);
+  }
+}, SLOWMO_MS);
+draw();
+
+function finishAttemptRecord(result) {
+  if (pendingAttempt) {
+    pendingAttempt.result = result;
+    pendingAttempt.firstTouchX = firstTouchX !== null ?
+      +firstTouchX.toFixed(1) : null;
+    session.attempts.push(pendingAttempt);
+    pendingAttempt = null;
+    sessTick();
+  }
+}
+
+// 每帧导出入口（学长点名：每帧物理信息可导出）
+window.exportFrames = () => {
+  const blob = new Blob([JSON.stringify(frames, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'trajectory_frames.json';
+  a.click();
+  console.log('exported', frames.length, 'frames');
+};
+
+
+</script>
+</body>
+</html>
