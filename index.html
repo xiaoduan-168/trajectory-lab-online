@@ -103,7 +103,7 @@ window.addEventListener('error', function (e) {
     </div>
     <div style="margin-top:20px;font-size:14px;color:#444;">
       请输入实验员分配给您的编号：
-      <input type="text" id="pidOnStart" placeholder="如 P01" maxlength="10"
+      <input type="text" id="pidOnStart" placeholder="留空则自动分配（如 P01）" maxlength="10"
         style="border:1px solid #ccd5e0;border-radius:6px;padding:6px 12px;font-size:14px;width:110px">
     </div>
     <button id="startBtn">我已阅读并同意，开始实验</button>
@@ -615,9 +615,17 @@ function nextLevel() {
 }
 
 // 开始画面
-document.getElementById('startBtn').addEventListener('click', () => {
+document.getElementById('startBtn').addEventListener('click', async () => {
   const pidOnStart = document.getElementById('pidOnStart');
-  const v = (pidOnStart.value || '').trim();
+  let v = (pidOnStart.value || '').trim();
+  if (!v) {
+    // 留空 → 自动分配编号（实验员无需手动发号）
+    try {
+      const r = await fetch('/api/assign');
+      const j = await r.json();
+      if (j && j.id) { v = j.id; pidOnStart.value = v; }
+    } catch (e) { pidOnStart.placeholder = '自动分配失败，请手动输入编号'; }
+  }
   if (!v) {
     pidOnStart.style.borderColor = '#c0392b';
     return;   // 编号必填
