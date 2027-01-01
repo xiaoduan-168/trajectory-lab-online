@@ -2,8 +2,8 @@
 export async function onRequestPost(context) {
   try {
     const body = await context.request.json();
-    const key = (body.participantId || 'anonymous') + '_' +
-      Date.now() + '.json';
+    const key = (body.participantId || 'anonymous') + '.json';
+    // 覆盖式：每被试一条最新数据（中途自动上传会不断更新）
     await context.env.SESSIONS.put(key, JSON.stringify(body));
     return new Response(JSON.stringify({ ok: true, key }), {
       headers: { 'Content-Type': 'application/json' },

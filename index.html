@@ -14,7 +14,6 @@ window.addEventListener('error', function (e) {
 });
 </script>
 <script src="bank.js"></script>
-<script src="experiment_bank.js"></script>
 <style>
   body { font-family: -apple-system, "PingFang SC", sans-serif;
          background: linear-gradient(160deg, #eef2f7, #dfe6ee); margin: 0;
@@ -109,7 +108,7 @@ window.addEventListener('error', function (e) {
     background:linear-gradient(160deg,#f2f7fd,#e8eef6); z-index:200;
     flex-direction:column; align-items:center; justify-content:center;">
     <h2 style="color:#2a78d6;font-size:28px;margin:0 0 6px;">实验结束</h2>
-    <div style="color:#556;font-size:16px;margin-bottom:20px;"><span class="end-note">感谢您的参与！数据正在上传…</span></div>
+    <div style="color:#556;font-size:16px;margin-bottom:20px;">感谢您的参与！您的数据已匿名保存。</div>
     <div style="background:#fff;border-radius:10px;padding:20px 40px;box-shadow:0 2px 8px rgba(0,0,0,.08);text-align:center;">
       <div style="font-size:15px;color:#444;margin-bottom:8px;">成功通关 <b id="endPassed" style="color:#27ae60;font-size:22px;">0</b> /
         <span id="endTotal">0</span> 关</div>
@@ -209,6 +208,13 @@ const session = {
 };
 // 会话 UI 与导出
 const pidInput = document.getElementById('pid');
+// 从 URL hash 读取被试 ID（实验员给每个被试发 #P02、#P03 专属链接）
+if (EXPERIMENT && location.hash && location.hash.length > 1) {
+  const idFromHash = location.hash.slice(1);
+  if (/^[A-Za-z0-9_-]+$/.test(idFromHash)) {
+    pidInput.value = idFromHash;
+  }
+}
 // 实验模式：隐藏英文说明、Export、跳关等，只留 ID 输入
 if (EXPERIMENT) {
   document.getElementById('subLine').style.display = 'none';
@@ -363,6 +369,111 @@ Events.on(engine, 'afterUpdate', () => {
   }
 });
 
+// 浏览器内动态生成实验序列（每被试题目不同）：
+// 练习 10 题（10 个不同模板各 1 题）+ 正式 90 题（每模板随机 2 原题 + 4 衍生，混排）
+let dynSeq = null;
+// 种子随机（同一 ID 同一序列：刷新不丢进度，不同 ID 不同题）
+function hashSeed(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) { h = (h * 31 + str.charCodeAt(i)) >>> 0; }
+  return h;
+}
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return function () {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    return s / 2147483648;
+  };
+}
+function generateExpBank(rnd) {
+  const all = window.BANK ? window.BANK.tasks : [];
+  if (all.length === 0) return null;
+  const byTpl = {};
+  for (const t of all) { (byTpl[t.template] = byTpl[t.template] || []).push(t); }
+  const shuffle = (arr) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  };
+  const tpls = shuffle(Object.keys(byTpl));
+  const tasks = [];
+  // 练习：前 10 个模板各抽 1 题
+  for (const tpl of tpls.slice(0, 10)) {
+    const pool = byTpl[tpl];
+    const t = pool[Math.floor(rnd() * pool.length)];
+    tasks.push({ tpl: t, deriv: null });
+  }
+  // 正式：每模板 2 原题 + 每原题 2 衍生（前移 50/100px）
+  const formal = [];
+  for (const tpl of tpls) {
+    const pool = shuffle(byTpl[tpl].slice());
+    for (const b of pool.slice(0, 2)) {
+      formal.push({ tpl: b, deriv: null });
+      for (const off of [50, 100]) {
+        formal.push({ tpl: b, deriv: off });
+      }
+    }
+  }
+  shuffle(formal);
+  const out = [];
+  let seq = 0;
+  for (const item of tasks.concat(formal)) {
+    const t = item.tpl;
+    seq++;
+    const task = {
+      seq, template: t.template, band: t.band, trapDepth: t.trapDepth,
+      baseTaskId: t.id,
+      isDerivative: item.deriv !== null,
+      derivativeOffsetPx: item.deriv || 0,
+      walls: t.fullParams.walls, obstacles: t.fullParams.obstacles,
+      targetX: t.fullParams.targetX, targetY: t.fullParams.targetY,
+      targetR: t.fullParams.targetR,
+      bestV0: t.bestSolution.v0, bestTheta: t.bestSolution.thetaDeg,
+    };
+    if (item.deriv !== null) {
+      const d = derivTargetFromBank(t, item.deriv);
+      task.targetX = d.x; task.targetY = d.y;
+    }
+    out.push(task);
+  }
+  return out;
+}
+// 衍生坐标：沿最优轨迹前移（与 gen_experiment.js 同款逻辑）
+function derivTargetFromBank(t, off) {
+  const cfg = { walls: t.fullParams.walls, obstacles: t.fullParams.obstacles,
+    targetX: t.fullParams.targetX, targetY: t.fullParams.targetY,
+    targetR: t.fullParams.targetR };
+  const path = Gen.simulate(cfg, t.bestSolution.v0, t.bestSolution.thetaDeg).path;
+  let minD = Infinity, minI = 0;
+  for (let i = 0; i < path.length; i++) {
+    const dd = Math.hypot(path[i].x - t.fullParams.targetX,
+      path[i].y - t.fullParams.targetY);
+    if (dd < minD) { minD = dd; minI = i; }
+  }
+  let j = minI, acc = 0;
+  while (j > 0 && acc < off) {
+    acc += Math.hypot(path[j].x - path[j - 1].x, path[j].y - path[j - 1].y);
+    j--;
+  }
+  return { x: +path[j].x.toFixed(1), y: +path[j].y.toFixed(1) };
+}
+function expTasks() {
+  if (dynSeq) return dynSeq;
+  if (EXPERIMENT && window.BANK && window.BANK.tasks && window.BANK.tasks.length > 0) {
+    // 用被试 ID 做种子：同一 ID 同一套题（刷新不丢），不同 ID 不同题
+    const pid = (pidInput && pidInput.value) || 'default';
+    const rnd = makeRng(hashSeed(pid));
+    dynSeq = generateExpBank(rnd);
+    return dynSeq;
+  }
+  if (window.EXPERIMENT_BANK && window.EXPERIMENT_BANK.tasks) {
+    dynSeq = window.EXPERIMENT_BANK.tasks;
+    return dynSeq;
+  }
+  return null;
+}
 // 实验模式题库：每次打开随机洗牌（种子记入会话可复现数据），
 // 前 10 题 = 练习（抽 10 个不同模板，保证练习覆盖多样性），之后正式题
 let expOrder = null;
@@ -406,10 +517,9 @@ function nextLevel() {
     showEndScreen();
     return;
   }
-  if (EXPERIMENT && window.EXPERIMENT_BANK && window.EXPERIMENT_BANK.tasks &&
-      window.EXPERIMENT_BANK.tasks.length > 0) {
-    // 实验模式（预生成序列）：前 10 练习 + 90 正式（15 模板×2 原题+4 衍生，混排）
-    const seqB = window.EXPERIMENT_BANK.tasks;
+  if (EXPERIMENT && expTasks()) {
+    // 实验模式：动态生成序列（每被试题目不同）或预生成序列回退
+    const seqB = expTasks();
     const idxB = levelNo;
     if (idxB >= seqB.length) { showEndScreen(); return; }
     const tB = seqB[idxB];
@@ -645,7 +755,7 @@ Events.on(engine, 'afterUpdate', () => {
         pendingAttempt.firstTouchX = firstTouchX !== null ?
           +firstTouchX.toFixed(1) : null;
         session.attempts.push(pendingAttempt); pendingAttempt = null;
-        sessTick(); }
+        sessTick(); midUpload(); }
     }
     else if (flightSteps > 700) { phase = 'miss'; setStatus('miss'); finishAttemptRecord('timeout'); }
     else if (Math.hypot(v.x, v.y) < 2 &&
@@ -692,31 +802,19 @@ function showEndScreen() {
   document.getElementById('endScreen').style.display = 'flex';
   document.getElementById('endContinue').style.display =
     EXPERIMENT ? 'none' : 'inline-block';
-  // 实验模式：数据自动上传服务器（失败回退本地下载）
+  // 实验模式：自动下载数据文件
   if (EXPERIMENT && !session.exported) {
     session.exported = true;
     session.participantId = pidInput.value || 'anonymous';
-    const submit = document.getElementById('endScreen').querySelector('.end-note');
-    fetch('/api/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(session),
-    }).then(r => r.json()).then(res => {
-      if (submit) submit.textContent = '数据已自动上传 ✓ 感谢参与！';
-    }).catch(e => {
-      // 回退：本地下载
-      try {
-        const blob = new Blob([JSON.stringify(session, null, 2)],
-          { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'session_' + session.participantId + '_seed' +
-          session.seed + '.json';
-        a.click();
-        if (submit) submit.textContent =
-          '网络异常，数据已下载到本地，请将它发送给实验员。';
-      } catch (e2) { console.log('export failed:', e2.message); }
-    });
+    try {
+      const blob = new Blob([JSON.stringify(session, null, 2)],
+        { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'session_' + session.participantId + '_seed' +
+        session.seed + '.json';
+      a.click();
+    } catch (e) { console.log('auto-export failed:', e.message); }
   }
 }
 document.getElementById('endContinue').addEventListener('click', () => {
@@ -1104,6 +1202,18 @@ setInterval(() => {
 }, SLOWMO_MS);
 draw();
 
+// 中途保存：每关结束悄悄上传当前会话（线上版防被试中途退出丢数据）
+function midUpload() {
+  if (!EXPERIMENT) return;
+  try {
+    fetch('/api/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(session),
+    }).catch(() => {});
+  } catch (e) {}
+}
+
 function finishAttemptRecord(result) {
   if (pendingAttempt) {
     pendingAttempt.result = result;
@@ -1112,6 +1222,7 @@ function finishAttemptRecord(result) {
     session.attempts.push(pendingAttempt);
     pendingAttempt = null;
     sessTick();
+    midUpload();
   }
 }
 
