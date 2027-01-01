@@ -668,20 +668,34 @@ document.getElementById('startBtn').addEventListener('click', async () => {
   try { localStorage.setItem('tl_pid', v); } catch (e) {}   // 刷新后预填编号（断点续传）
   document.getElementById('pidTag').textContent = '编号 ' + v + ' · ';
   document.getElementById('startScreen').style.display = 'none';
-  // 断点续传：同一编号云端已有会话 → 恢复进度（题目顺序由 seed 复现）
+  // 断点续传：同一编号已有会话 → 恢复进度（题目顺序由 seed 复现）
+  // 优先本地镜像（每次尝试都存、最新），云端为备份
   let resumed = false;
   try {
-    const r = await fetch('/api/resume?key=' + encodeURIComponent(v) + '.json&token=' + API_TOKEN);
-    if (r.ok) {
-      const saved = await r.json();
-      if (saved && Array.isArray(saved.attempts) && saved.attempts.length > 0) {
-        Object.assign(session, saved);
-        const lastLv = saved.attempts[saved.attempts.length - 1].level || 0;
-        if (lastLv >= 100) { showEndScreen(); return; }   // 已全部完成
-        levelNo = lastLv - 1;             // 从上次的关卡重开（该关从头打）
-        formalIntroDone = lastLv > 10;    // 已在正式段 → 不再弹过渡页
-        resumed = true;
+    let saved = null;
+    try {
+      const localRaw = localStorage.getItem('tl_sess_' + v);
+      if (localRaw) {
+        const local = JSON.parse(localRaw);
+        if (local && Array.isArray(local.attempts)) saved = local;
       }
+    } catch (e) {}
+    try {
+      const r = await fetch('/api/resume?key=' + encodeURIComponent(v) + '.json&token=' + API_TOKEN);
+      if (r.ok) {
+        const cloud = await r.json();
+        if (cloud && Array.isArray(cloud.attempts) && cloud.attempts.length > (saved ? saved.attempts.length : 0)) {
+          saved = cloud;
+        }
+      }
+    } catch (e) {}
+    if (saved && saved.attempts.length > 0) {
+      Object.assign(session, saved);
+      const lastLv = saved.attempts[saved.attempts.length - 1].level || 0;
+      if (lastLv >= 100) { showEndScreen(); return; }   // 已全部完成
+      levelNo = lastLv - 1;             // 从上次的关卡重开（该关从头打）
+      formalIntroDone = lastLv > 10;    // 已在正式段 → 不再弹过渡页
+      resumed = true;
     }
   } catch (e) {}
   if (resumed) {
@@ -907,6 +921,7 @@ function showEndScreen() {
     session.exported = true;
     session.participantId = pidInput.value || 'anonymous';
     midUpload(true);   // 结束页强制上传带编号的完整会话（含完成统计）
+    try { localStorage.removeItem('tl_sess_' + session.participantId); } catch (e) {}   // 已完成，清本地镜像
     try {
       const blob = new Blob([JSON.stringify(session, null, 2)],
         { type: 'application/json' });
@@ -1330,14 +1345,18 @@ draw();
 
 // 中途保存：每关结束悄悄上传当前会话（线上版防被试中途退出丢数据）
 // 节流：每 5 次尝试传一次（KV 免费额度写入 1000 次/天；force=true 时立即传，用于结束页）
+// 本地镜像：每次尝试同步存 localStorage（免费不限量），中途退出/刷新零丢失，续传优先读它
 function midUpload(force) {
   if (!EXPERIMENT) return;
-  if (!force && session.attempts.length % 5 !== 0) return;
   try {
     // 兜底：session 编号为空时从输入框补（防老页面/直开路径漏编号）
     if (!session.participantId) {
       session.participantId = pidInput.value || 'anonymous';
     }
+    try {
+      localStorage.setItem('tl_sess_' + session.participantId, JSON.stringify(session));
+    } catch (e) {}
+    if (!force && session.attempts.length % 5 !== 0) return;
     fetch('/api/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
