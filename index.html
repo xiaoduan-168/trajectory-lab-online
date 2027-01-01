@@ -906,7 +906,7 @@ function showEndScreen() {
   if (EXPERIMENT && !session.exported) {
     session.exported = true;
     session.participantId = pidInput.value || 'anonymous';
-    midUpload();   // 结束页把带编号的完整会话最后上传一次（含完成统计）
+    midUpload(true);   // 结束页强制上传带编号的完整会话（含完成统计）
     try {
       const blob = new Blob([JSON.stringify(session, null, 2)],
         { type: 'application/json' });
@@ -1329,8 +1329,10 @@ setInterval(() => {
 draw();
 
 // 中途保存：每关结束悄悄上传当前会话（线上版防被试中途退出丢数据）
-function midUpload() {
+// 节流：每 5 次尝试传一次（KV 免费额度写入 1000 次/天；force=true 时立即传，用于结束页）
+function midUpload(force) {
   if (!EXPERIMENT) return;
+  if (!force && session.attempts.length % 5 !== 0) return;
   try {
     // 兜底：session 编号为空时从输入框补（防老页面/直开路径漏编号）
     if (!session.participantId) {
