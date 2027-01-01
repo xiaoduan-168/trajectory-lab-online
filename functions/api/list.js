@@ -8,6 +8,7 @@ export async function onRequestGet(context) {
   const list = await context.env.SESSIONS.list();
   const out = [];
   for (const k of list.keys) {
+    if (k.name === 'autoNext') continue;   // 内部计数器，不进清单
     try {
       const raw = await context.env.SESSIONS.get(k.name, 'json');
       out.push({ key: k.name, participantId: raw ? raw.participantId : '?',
