@@ -762,7 +762,9 @@ Events.on(engine, 'afterUpdate', () => {
   // 进圈优先；其余情形及时判 miss（不再等圆球滚动停）
   if (phase === 'flying') {
     const d = Math.hypot(b.x - task.targetX, b.y - task.targetY);
-    if (d <= task.targetR) {
+    const hitSeg = segCircleHit(b.x - v.x, b.y - v.y, b.x, b.y,
+      task.targetX, task.targetY, task.targetR);
+    if (d <= task.targetR || hitSeg) {
       phase = 'success'; setStatus('SUCCESS ✓');
       successTime = performance.now();      // 命中闪光动画起点
       if (pendingAttempt) { pendingAttempt.result = 'success';
@@ -917,6 +919,15 @@ document.addEventListener('keydown', (e) => {
   }
 });
 // ---------- 渲染 ----------
+// 线段与圆相交检测（防高速穿环漏检：一步跨过目标环也判定成功）
+function segCircleHit(ax, ay, bx, by, cx, cy, r) {
+  const abx = bx - ax, aby = by - ay;
+  const t = Math.max(0, Math.min(1,
+    ((cx - ax) * abx + (cy - ay) * aby) / (abx * abx + aby * aby || 1)));
+  const px = ax + t * abx, py = ay + t * aby;
+  return Math.hypot(px - cx, py - cy) <= r;
+}
+
 // 页面不可见时暂停渲染（防后台空烧 CPU）
 let rafActive = true;
 document.addEventListener('visibilitychange', () => {
