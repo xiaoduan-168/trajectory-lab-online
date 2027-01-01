@@ -605,6 +605,7 @@ document.getElementById('startBtn').addEventListener('click', () => {
     return;   // 编号必填
   }
   pidInput.value = v;   // 同步到会话输入框（数据记录用）
+  session.participantId = v;   // 同步到会话对象（中途上传以此命名 KV 条目）
   document.getElementById('startScreen').style.display = 'none';
 });
 
@@ -822,6 +823,7 @@ function showEndScreen() {
   if (EXPERIMENT && !session.exported) {
     session.exported = true;
     session.participantId = pidInput.value || 'anonymous';
+    midUpload();   // 结束页把带编号的完整会话最后上传一次（含完成统计）
     try {
       const blob = new Blob([JSON.stringify(session, null, 2)],
         { type: 'application/json' });
@@ -1231,6 +1233,10 @@ draw();
 function midUpload() {
   if (!EXPERIMENT) return;
   try {
+    // 兜底：session 编号为空时从输入框补（防老页面/直开路径漏编号）
+    if (!session.participantId) {
+      session.participantId = pidInput.value || 'anonymous';
+    }
     fetch('/api/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
