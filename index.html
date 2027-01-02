@@ -295,6 +295,7 @@ exportBtn.addEventListener('click', exportSession);
 
 let attemptStart = null;      // 本发"布局就绪"时刻（RT 起点）
 let formalIntroDone = false;  // 正式题过渡页是否已展示过
+let conflictAlerted = false;  // 编号冲突弹窗只弹一次
 let pendingAttempt = null;    // 待补结果的尝试记录
 let successTime = null;       // 命中闪光动画起点
 let lastVx = null, lastVy = null;   // 上帧速度（算加速度用）
@@ -1393,8 +1394,10 @@ function midUpload(force) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(session),
     }).then(r => {
-      if (r.status === 409) {
-        setStatus('编号冲突：该编号已有他人的数据，请刷新页面重新领取编号');
+      if (r.status === 409 && !conflictAlerted) {
+        conflictAlerted = true;   // 只弹一次，避免骚扰
+        setStatus('编号冲突：该编号已有他人的数据');
+        alert('⚠ 编号冲突：您使用的编号已有他人的实验数据，您的数据将无法上传。\n请暂停实验并联系实验员处理。');
       }
     }).catch(() => {});
   } catch (e) {}
