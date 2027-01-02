@@ -250,7 +250,16 @@ if (EXPERIMENT) {
     const savedPid = localStorage.getItem('tl_pid');
     if (savedPid) {
       const ps = document.getElementById('pidOnStart');
-      if (ps && !ps.value) ps.value = savedPid;
+      if (ps && !ps.value) {
+        ps.value = savedPid;
+        // 新被试提醒：预填的是本设备上次的编号，换人必须改
+        const note = document.createElement('div');
+        note.id = 'pidNote';
+        note.style.cssText = 'font-size:12px;color:#c0392b;margin-top:6px';
+        note.textContent = '已预填本设备上次的编号 ' + savedPid +
+          '。若您是同一被试继续实验，请直接开始；若是新的参与者，请先改成您的编号！';
+        ps.parentNode.appendChild(note);
+      }
     }
   } catch (e) {}
 }
